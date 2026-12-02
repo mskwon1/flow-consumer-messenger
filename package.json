@@ -7,7 +7,7 @@
     "check": "node check.mjs"
   },
   "dependencies": {
-    "@mskwon1/flow-api-client": "1.1.20",
+    "@mskwon1/flow-api-client": "0.0.0-pr3-d39b19b",
     "@mskwon1/flow-repository-store": "0.2.47"
   }
 }
