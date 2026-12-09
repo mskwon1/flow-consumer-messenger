@@ -1,0 +1,14 @@
+name: main-pr-check
+# main 으로 가는 PR 검사. job 이름 main-guard 는 main ruleset 의 required status check 다. 바꾸면 ruleset 도 바꾼다.
+on:
+  pull_request:
+    branches: [main]
+permissions: { contents: read }
+jobs:
+  main-guard:
+    name: main-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: main 에는 정확한 정식 번호만 들인다
+        run: node guard.mjs main

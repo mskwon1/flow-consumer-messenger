@@ -1,57 +1,31 @@
 name: train-build
-# 소비처 빌드 잡 역할. 트레인 브랜치는 tag 를 적은 패키지만 빌드 때 최신으로 받고, 받은 버전을 기록한다.
+# 소비처 빌드 잡 역할. 커밋된 package.json·lockfile 그대로 frozen install 만 한다. 무엇으로 빌드했는지는 커밋 SHA 와 그 lockfile 이 기록이다.
 on:
   push:
-    branches: [main, 'bus/**', 'taxi/**']
+    branches: [main, 'bus/**', 'taxi/**', 'amb/**']
   workflow_dispatch:
     inputs:
       ref: { description: '빌드할 브랜치', required: true, default: main }
-      replay_run_id: { description: '그때 빌드를 재현할 run id(비우면 tag 최신)', required: false, default: '' }
-permissions: { contents: read, packages: read, actions: read }
+permissions: { contents: read, packages: read }
 jobs:
   build:
     runs-on: ubuntu-latest
     env:
       NODE_AUTH_TOKEN: "${{ github.token }}"
-      GH_TOKEN: "${{ github.token }}"
       REF: "${{ inputs.ref || github.ref_name }}"
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref || github.ref_name }}" }
-      - run: node guard.mjs "$REF"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc }
-      - name: 재현이면 그때의 lockfile 을 가져온다
-        if: inputs.replay_run_id != ''
-        run: |
-          gh run download ${{ inputs.replay_run_id }} -R ${{ github.repository }} -n lockfile -D replay
-          cp replay/pnpm-lock.yaml pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: tag 를 적은 패키지는 그 tag 의 최신을 받는다(커밋하지 않음)
-        if: inputs.replay_run_id == ''
+      - name: 설치된 버전과 frontend 커밋
         run: |
-          tags=$(node -e "const d=require('./package.json').dependencies;console.log(Object.entries(d).filter(([n,s])=>n.startsWith('@mskwon1/')&&!/^\d/.test(s)).map(([n])=>n).join(' '))")
-          [ -z "$tags" ] && exit 0
-          # pnpm 8 의 update 는 package.json 의 tag 를 정확한 버전으로 바꿔 쓰므로 --no-save 를 준다.
-          if [ "$(pnpm -v | cut -d. -f1)" = 8 ]; then pnpm update --no-save $tags; else pnpm update $tags; fi
-      - name: 받은 버전을 기록한다
-        run: |
-          mkdir -p dist
-          node -e "
+          SHA=$(git rev-parse HEAD) node -e "
             const fs=require('fs');const deps=require('./package.json').dependencies;
-            const out={ref:process.env.REF,commit:process.env.SHA,run:process.env.RUN,replayOf:process.env.REPLAY||null,builtAt:new Date().toISOString(),packages:{}};
-            for(const [n,spec] of Object.entries(deps)){ if(!n.startsWith('@mskwon1/'))continue;
-              const m=JSON.parse(fs.readFileSync('node_modules/'+n+'/package.json'));
-              out.packages[n]={spec,version:m.version,frontendCommit:m.gitHead||m.ciCommit||null}; }
-            fs.writeFileSync('dist/frontend-versions.json',JSON.stringify(out,null,2));
-            const rows=Object.entries(out.packages).map(([n,p])=>'| '+n+' | '+p.spec+' | '+p.version+' | '+(p.frontendCommit||'-').slice(0,7)+' |');
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,['### '+process.env.REF+' 빌드가 받은 버전'+(out.replayOf?' (run '+out.replayOf+' 재현)':''),'','| 패키지 | package.json | 설치된 버전 | frontend 커밋 |','| --- | --- | --- | --- |',...rows,''].join('\n'));
-            console.log(JSON.stringify(out,null,2));"
-        env: { SHA: "${{ github.sha }}", RUN: "${{ github.run_id }}", REPLAY: "${{ inputs.replay_run_id }}" }
-      - run: node check.mjs
-      - name: 빌드 결과물(버전 기록 포함)과 그때의 lockfile 을 보관한다
-        uses: actions/upload-artifact@v4
-        with: { name: build, path: dist/ }
-      - uses: actions/upload-artifact@v4
-        with: { name: lockfile, path: pnpm-lock.yaml }
+            const rows=Object.entries(deps).filter(([n])=>n.startsWith('@mskwon1/')).map(([n,s])=>{const m=JSON.parse(fs.readFileSync('node_modules/'+n+'/package.json'));return '| '+n+' | '+s+' | '+m.version+' | '+(m.gitHead||'-').slice(0,7)+' |'});
+            const out=['### '+process.env.REF+' 빌드가 설치한 버전 ('+process.env.SHA.slice(0,7)+')','','| 패키지 | package.json | 설치된 버전 | frontend 커밋 |','| --- | --- | --- | --- |',...rows,''].join('\n');
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,out);console.log(out);"
+      - name: 빌드 역할(요구하는 frontend 값 확인)
+        run: node check.mjs
